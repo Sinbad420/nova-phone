@@ -1,0 +1,33 @@
+{
+  "businessName": "Dolen Decks & Fences",
+  "ownerName": "Reigan",
+  "city": "Calgary",
+  "timezone": "America/Edmonton",
+  "lat": 51.05,
+  "lon": -114.07,
+  "serviceArea": "Calgary and nearby towns: Airdrie, Cochrane, Chestermere and Okotoks",
+  "services": [
+    { "name": "New deck build", "price": "from CAD 45 per square foot, materials included" },
+    { "name": "Deck repair and board replacement", "price": "from CAD 350" },
+    { "name": "Fence build", "price": "from CAD 40 per linear foot" },
+    { "name": "Fence repair", "price": "from CAD 200" },
+    { "name": "Free on-site estimate", "price": "free" }
+  ],
+  "hours": {
+    "mon": ["08:00", "17:00"],
+    "tue": ["08:00", "17:00"],
+    "wed": ["08:00", "17:00"],
+    "thu": ["08:00", "17:00"],
+    "fri": ["08:00", "17:00"],
+    "sat": ["09:00", "13:00"],
+    "sun": null
+  },
+  "slotMinutes": 30,
+  "closedDates": ["2026-12-25", "2026-12-26", "2027-01-01"],
+  "urgentWords": ["emergency", "urgent", "flooding", "collapsed", "collapsing", "fell through", "someone is hurt", "injured", "gas leak", "smell gas", "on fire"],
+  "extraFacts": [
+    "We are fully insured and offer a 5-year workmanship warranty.",
+    "Estimates are free and take about 30 minutes on site.",
+    "We work with pressure-treated wood, cedar and composite."
+  ]
+}

@@ -15,6 +15,7 @@ const data = fs.mkdtempSync(path.join(os.tmpdir(), 'nova-test-'));
 const smsSent = [];
 let longAnswerCutOff = false;
 let readBackToolResult = '';
+let lastSystem = '', offeredEndCall = false;
 
 // ---- Fake AI (OpenAI-style streaming) + fake Twilio SMS API ----
 function stream(res, deltas, delay = 0) {
@@ -36,6 +37,7 @@ const mock = http.createServer(async (req, res) => {
   if (req.url.includes('/Messages.json')) { smsSent.push(Object.fromEntries(new URLSearchParams(body))); res.writeHead(201); return res.end('{}'); }
   const { messages, tools } = JSON.parse(body);
   const last = messages.at(-1);
+  if (tools) { lastSystem = messages[0].content; offeredEndCall = tools.some(t => t.function.name === 'end_call'); }
   if (!req.url.startsWith('/cerebras') && /limit test/.test(last.content)) { res.writeHead(429); return res.end('{"error":"rate limit"}'); }
   if (req.url.startsWith('/cerebras') && /limit test/.test(last.content)) return stream(res, words('Backup brain here: fence repair starts from USD 200.'));
   if (!tools) return stream(res, [{ content: '{"name":"Sam","topic":"fence repair quote","summary":"Sam wants a fence repair estimate."}' }]);
@@ -185,6 +187,30 @@ async function waitFor(fn, ms = 5000, what = 'condition') {
       ws2.send(JSON.stringify({ type: 'prompt', voicePrompt: 'limit test: fence price?', last: true }));
       await waitFor(() => /Backup brain here/.test(said), 5000, 'backup answer');
       ws2.close();
+    });
+
+    await check('hidden numbers never share a name, a booking or a text', async () => {
+      const hiddenCall = async prompts => {
+        const w = relay(port);
+        let said = '';
+        w.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'text') said += m.token; };
+        await new Promise(r => (w.onopen = r));
+        w.send(JSON.stringify({ type: 'setup', callSid: 'CA4', from: 'anonymous' }));
+        for (const [voicePrompt, wait] of prompts) { w.send(JSON.stringify({ type: 'prompt', voicePrompt, last: true })); await waitFor(() => wait.test(said), 5000, String(wait)); }
+        w.close();
+      };
+      const before = smsSent.length;
+      await hiddenCall([['Please book Sam for Monday January 7th at 10', /Just to confirm.*AM\?/], ['Yes, book it', /see you then/]]);
+      assert.equal(JSON.parse(fs.readFileSync(path.join(data, 'bookings.json'), 'utf8')).length, 1);
+      await waitFor(() => smsSent.length > before, 5000, 'owner SMS');
+      assert.ok(smsSent.slice(before).every(s => s.To === '+15550001111'), 'texted a hidden number');
+      for (const From of ['anonymous', '+266696687']) assert.doesNotMatch((await webhook(port, '/voice', { From, CallSid: 'CA5' })).text, /Sam|Welcome back/);
+      await hiddenCall([['How much is fence repair?', /USD 200/]]);
+      assert.doesNotMatch(lastSystem, /has a booked|returning caller named/);
+      assert.match(lastSystem, /number is hidden/);
+      assert.ok(!offeredEndCall, 'can hang up before the caller says goodbye');
+      await hiddenCall([['Yeah, you too. Thanks, Nova.', /USD 200/]]);
+      assert.ok(offeredEndCall, '"you too, thanks Nova" counts as goodbye');
     });
 
     console.log('\nAll checks passed.');

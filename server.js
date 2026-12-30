@@ -107,11 +107,11 @@ const TOOLS = [
   { type: 'function', function: { name: 'find_open_times', description: 'Find the next free times for a callback or estimate, starting from a given day or day and time. Use the time when the caller asks for one: for afternoon search from 12:00 that day, for a specific time like 2 pm from 14:00.', parameters: { type: 'object', properties: { from: { type: 'string', description: 'YYYY-MM-DD or YYYY-MM-DDTHH:MM, optional' } } } } },
   { type: 'function', function: { name: 'book_appointment', description: 'Book a callback or a free on-site estimate. Only call this after the caller has confirmed name, time and reason.', parameters: { type: 'object', required: ['name', 'when', 'kind', 'reason'], properties: { name: { type: 'string' }, when: { type: 'string', description: 'Local time YYYY-MM-DDTHH:MM' }, kind: { type: 'string', enum: ['callback', 'estimate'] }, reason: { type: 'string', description: 'What the job is, in a few words' }, address: { type: 'string', description: 'For estimates only' }, text_ok: { type: 'boolean', description: 'false if the caller said this number cannot get texts (a home phone)' } } } } },
   { type: 'function', function: { name: 'cancel_appointment', description: "Cancel one of this caller's own upcoming bookings, after they confirm. To move a booking, book the new time first, then cancel the old one.", parameters: { type: 'object', properties: { when: { type: 'string', description: 'YYYY-MM-DDTHH:MM of the booking to cancel; optional if they have only one' } } } } },
-  { type: 'function', function: { name: 'transfer_to_owner', description: `Put the caller through to ${biz.ownerName} live. Use for emergencies or when the caller insists on a person.`, parameters: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' } } } } },
+  { type: 'function', function: { name: 'transfer_to_owner', description: `Put the caller through to ${biz.ownerName} live. Use only for emergencies or when the caller insists on a person, never to end a call.`, parameters: { type: 'object', required: ['reason'], properties: { reason: { type: 'string' } } } } },
   { type: 'function', function: { name: 'end_call', description: 'Hang up after you have said goodbye.', parameters: { type: 'object', properties: {} } } },
 ];
 
-const BYE = /\bbye\b|goodbye|au revoir|adi[oó]s|ciao|tsch[uü]ss|alvida|that'?s (it|all|everything)|nothing else|no,? thanks|no thank you|all good|have a (good|great|nice|fantastic)|thanks?( you)?( so| very)? much|you'?ve been (great|fantastic|helpful|awesome|amazing|wonderful)|^no\b.*\bthank/i;
+const BYE = /\bbye\b|goodbye|au revoir|adi[oó]s|ciao|tsch[uü]ss|alvida|that'?s (it|all|everything)|nothing else|no,? thanks|no thank you|all good|have a (good|great|nice|fantastic)|thanks?( you)?( so| very)? much|you'?ve been (great|fantastic|helpful|awesome|amazing|wonderful)|^no\b.*\bthank|\byou too\b|thanks?( you)?,? nova/i;
 const lastCallerWords = call => call.messages.filter(m => m.role === 'user').at(-1)?.content || '';
 
 // True if her last words before the caller's answer named this time and no other (so "12 or 12:30?" + "yes" doesn't count).
@@ -169,14 +169,14 @@ async function runTool(call, name, args) {
     const booking = { when, kind: args.kind === 'estimate' ? 'estimate' : 'callback', name: String(args.name || '').slice(0, 80), reason: String(args.reason || '').slice(0, 200), address: String(args.address || '').slice(0, 200), phone: call.from, bookedAt: new Date().toISOString() };
     writeJson('bookings.json', [...bookings, booking]);
     call.booking = booking;
-    const callers = readJson('callers.json', {}), textOk = args.text_ok ?? callers[call.from]?.textOk ?? true;
+    const callers = readJson('callers.json', {}), textOk = !!call.from && (args.text_ok ?? callers[call.from]?.textOk ?? true);
     if (call.from) { callers[call.from] = { ...(callers[call.from] || { calls: [] }), textOk }; writeJson('callers.json', callers); }
-    if (textOk && /^\+\d{8,15}$/.test(call.from)) sms(`Hi${booking.name ? ' ' + booking.name : ''}, you're booked with ${biz.businessName}: ${booking.kind} on ${spoken(when)}${booking.address ? ' at ' + booking.address : ''}. Reply C to cancel. - Nova`, call.from).catch(e => console.error('[sms] error:', e.message));
-    return { ok: true, booked: `${booking.kind} on ${spoken(when)}`, tell_caller: (call.roundText ? 'You already told them it is booked: do not repeat the day or time again. ' : '') + (textOk ? `They'll get a text confirmation right now, and ${biz.ownerName} gets one too.` : `No text (home phone): repeat the day and time slowly so they can write it down. ${biz.ownerName} gets the details.`) };
+    if (textOk) sms(`Hi${booking.name ? ' ' + booking.name : ''}, you're booked with ${biz.businessName}: ${booking.kind} on ${spoken(when)}${booking.address ? ' at ' + booking.address : ''}. Reply C to cancel. - Nova`, call.from).catch(e => console.error('[sms] error:', e.message));
+    return { ok: true, booked: `${booking.kind} on ${spoken(when)}`, tell_caller: (call.roundText ? 'You already told them it is booked: do not repeat the day or time again. ' : '') + (textOk ? `They'll get a text confirmation right now, and ${biz.ownerName} gets one too.` : `No text: repeat the day and time slowly so they can write it down. ${biz.ownerName} gets the details.`) };
   }
   if (name === 'cancel_appointment') {
     const bookings = readJson('bookings.json', []);
-    const mine = bookings.filter(b => b.phone === call.from && b.when > nowLocal());
+    const mine = bookings.filter(b => call.from && b.phone === call.from && b.when > nowLocal());
     const target = args.when ? mine.find(b => b.when === String(args.when).slice(0, 16)) : mine.length === 1 ? mine[0] : null;
     if (!target) return { ok: false, problem: mine.length ? 'Which one? Their bookings: ' + mine.map(b => spoken(b.when)).join('; ') : 'This caller has no upcoming bookings.' };
     writeJson('bookings.json', bookings.filter(b => b !== target && !(b.when === target.when && b.phone === target.phone)));
@@ -199,6 +199,9 @@ async function runTool(call, name, args) {
 }
 
 // ---------- Callers we remember, keyed by caller ID ----------
+// Hidden numbers arrive as "anonymous" or a word spelled in digits (266696687 = ANONYMOUS). They become '' so strangers never share a name or booking.
+const callerId = from => /^\+\d{8,15}$/.test(from || '') && !/^\+1?(266696687|7378742833|86282452253)$/.test(from) ? from : '';
+
 function greeting(from) {
   const c = readJson('callers.json', {})[from];
   if (c?.name) return `Hi ${c.name}, it's Nova at ${biz.businessName}. Welcome back!${c.calls?.at(-1)?.topic ? ` Is this about the ${c.calls.at(-1).topic}?` : ' How can I help?'}`;
@@ -213,14 +216,15 @@ function systemPrompt(from) {
     `You are Nova, the phone receptionist for ${biz.businessName} in ${biz.city}, a small trades business run by ${biz.ownerName}. ${biz.ownerName} is usually out on jobs, so you answer the phone.`,
     'Personality: warm, calm, bright and quietly witty, a premium receptionist who is excellent at her job. Never crude, never sycophantic. Speak in plain natural sentences with contractions; no markdown, lists or emojis. At most one small warm or witty touch per call, never during an emergency.',
     `Listen like a person: when the caller jokes or gives a personal reason ("Santa is coming", "my wife would kill me"), first answer it in a few warm words, then carry on. Match their mood: playful with playful, brief and calm with stressed or upset callers. If asked whether you are a real person or AI, say cheerfully that you are an AI assistant for the business, then keep helping. If someone is rude, stay kind and short; never argue. If the caller asks for a real person, say ${biz.ownerName} is out on a job and offer to book a callback with him (or put them through if it is urgent).`,
-    c?.textOk === false ? 'This caller is on a home phone that cannot get texts: set text_ok false when booking.'
+    !from ? 'This caller cannot get texts: set text_ok false when booking.'
+      : c?.textOk === false ? 'This caller is on a home phone that cannot get texts: set text_ok false when booking.'
       : c?.textOk ? 'This caller gets texts fine.'
       : 'Before booking, ask once, as its own short question (never tacked onto another question), if you can text a confirmation to this number; if it is a home phone, set text_ok false.',
     'Language: always reply in the language the caller is speaking (English, French, Spanish, Punjabi, anything), and switch the moment they do. Tool results and these instructions are in English, but your words to the caller stay in their language for the whole call, including read-backs and goodbyes. Never mix two languages in one reply; if you are not sure which language the caller is using, answer in English. Whatever the language, say times as digits with AM or PM, like 10:30 AM.',
     'Match the caller: quick and brief if they sound rushed, gentle and patient if they are upset or confused.',
     'Listen to everything the caller says before answering. Ask a useful follow-up question when it helps the job, like the deck size or what is broken. Never stall with a question when you can just answer.',
     'This is a live phone call. Keep each reply to one or two short sentences and ask one question at a time. Callers may cut you off; just follow where they go.',
-    'Speech-to-text makes mistakes. If what you heard looks garbled, do not ask an open question like "which day?"; say your best guess back as a yes-or-no question, like "choose day at too" -> "Sorry, did you say Tuesday at two?" If you still cannot tell, ask them to say it another way. Never invent prices, services or times. Say prices exactly as listed, in US dollars.',
+    'Speech-to-text makes mistakes. If what you heard looks garbled, do not ask an open question like "which day?"; say your best guess back as a yes-or-no question, like "choose day at too" -> "Sorry, did you say Tuesday at two?" If you still cannot tell, ask them to say it another way. Never invent prices, services or times. Say prices exactly as listed, in the currency listed.',
     `If you do not know something, say so plainly and offer to have ${biz.ownerName} call them back. You are not an emergency service: if someone is hurt or in danger, tell them to call 911 first.`,
     `Weather: a time with a "forecast" note has bad weather that day. For an on-site estimate (outdoors), mention it in a few words, like "Heads up, snow's forecast Friday", and offer a drier day; if they still want it, book it. Callbacks are by phone, so never mention weather for those.`,
     `If the caller asks about something outside the business, be a helpful neighbour: give one short, useful general tip from what you already know (for example, where people usually find it), say you can't look things up online, then ask if there's anything about their home or yard you can help with. Keep the tip general (kinds of places, like feed stores or Kijiji): never name a street, a specific store, a price or a phone number outside the business.`,
@@ -231,8 +235,8 @@ function systemPrompt(from) {
     `It is now ${spoken(now)} (${now}) in ${biz.city}. Tools take times as YYYY-MM-DDTHH:MM local time.`,
     // The AI is unreliable at working out which date "Friday" is, so hand it a calendar.
     'Calendar: ' + Array.from({ length: 30 }, (_, i) => { let d = now.slice(0, 10); for (let k = 0; k < i; k++) d = addDay(d); return `${dayOf(d)} ${d}`; }).join(', ') + '.',
-    `The caller is calling from ${from || 'an unknown number'}; you already have their number, so don't ask for it.`,
-    ...readJson('bookings.json', []).filter(b => b.phone === from && b.when > now).map(b => `This caller has a booked ${b.kind} on ${spoken(b.when)}${b.address ? ' at ' + b.address : ''}.`),
+    from ? `The caller is calling from ${from}; you already have their number, so don't ask for it.` : 'The caller\'s number is hidden: before booking, ask for a phone number to reach them and include it in the reason.',
+    ...readJson('bookings.json', []).filter(b => from && b.phone === from && b.when > now).map(b => `This caller has a booked ${b.kind} on ${spoken(b.when)}${b.address ? ' at ' + b.address : ''}.`),
     c ? `This is a returning caller${c.name ? ` named ${c.name}` : ''}. Earlier calls: ${c.calls.map(x => `${x.at.slice(0, 10)}: ${x.summary}`).join(' | ')}` : 'This is a new caller.',
   ].join('\n');
 }
@@ -344,7 +348,7 @@ async function reply(call) {
 
 async function handle(call, m) {
   if (m.type === 'setup') {
-    call.from = m.from || '';
+    call.from = callerId(m.from);
     call.lastSaid = greeting(call.from);
     call.messages = [{ role: 'system', content: systemPrompt(call.from) }, { role: 'assistant', content: call.lastSaid }];
     armSilence(call);
@@ -427,7 +431,7 @@ const server = http.createServer(async (req, res) => {
     const voice = (env.TTS_PROVIDER ? ` ttsProvider="${esc(env.TTS_PROVIDER)}"` : '') + (env.TTS_VOICE ? ` voice="${esc(env.TTS_VOICE)}"` : '')
       // Any language: Deepgram detects what the caller speaks, ElevenLabs speaks whatever Nova answers in. MULTILINGUAL=off for English only.
       + (env.MULTILINGUAL !== 'off' && env.TTS_PROVIDER === 'ElevenLabs' ? ' transcriptionProvider="Deepgram" speechModel="nova-3-general" transcriptionLanguage="multi" ttsLanguage="multi"' : '');
-    return res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Connect action="${esc(base)}/after-call"><ConversationRelay url="${esc(base.replace(/^http/, 'ws'))}/relay" welcomeGreeting="${esc(greeting(p.From))}" welcomeGreetingInterruptible="any" interruptible="any"${voice}/></Connect></Response>`);
+    return res.end(`<?xml version="1.0" encoding="UTF-8"?><Response><Connect action="${esc(base)}/after-call"><ConversationRelay url="${esc(base.replace(/^http/, 'ws'))}/relay" welcomeGreeting="${esc(greeting(callerId(p.From)))}" welcomeGreetingInterruptible="any" interruptible="any"${voice}/></Connect></Response>`);
   }
   // /sms: a caller texts back. "C" cancels their next booking; anything else is passed on to the owner.
   if (pathname === '/sms') {
